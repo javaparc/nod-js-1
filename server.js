@@ -8,40 +8,72 @@ wss.on('connection', ws => {
     const data = JSON.parse(msg);
     const { type, room, peerId, signal } = data;
 
-    if (type === 'join') {
+import { WebSocketServer } from "ws";
+
+const wss = new WebSocketServer({ port: 10000 }); // Render écoute 10000
+
+const rooms = {}; // roomName → Set(clients)
+
+wss.on("connection", ws => {
+  ws.on("message", msg => {
+    let data;
+    try { data = JSON.parse(msg); }
+    catch { return; }
+
+    if (data.type === "join") {
+      const room = data.room;
       ws.room = room;
-      ws.peerId = peerId;
+      ws.peerId = data.peerId;
+
       if (!rooms[room]) rooms[room] = new Set();
       rooms[room].add(ws);
 
-      // prévenir les autres participants qu’un nouveau est là
+      // informer les autres
       rooms[room].forEach(client => {
-        if (client !== ws) {
-          client.send(JSON.stringify({ type: 'new-peer', peerId }));
-          // aussi informer le nouveau des pairs existants
-          ws.send(JSON.stringify({ type: 'new-peer', peerId: client.peerId }));
+        if (client !== ws)
+          client.send(JSON.stringify({ type: "new-peer", peerId: data.peerId }));
+      });
+    }
+
+    // transmettre un signal WebRTC
+    if (data.type === "signal") {
+      const room = ws.room;
+      if (!rooms[room]) return;
+
+      rooms[room].forEach(client => {
+        if (client.peerId === data.peerId) {
+          client.send(JSON.stringify({
+            type: "signal",
+            peerId: ws.peerId,
+            signal: data.signal
+          }));
         }
       });
     }
 
-    if (type === 'signal') {
-      // trouver le destinataire et lui envoyer le signal
-      const target = Array.from(rooms[room]).find(c => c.peerId === peerId);
-      if (target) target.send(JSON.stringify({ type:'signal', peerId: ws.peerId, signal }));
-    }
-
-    if (type === 'leave') {
-      if (rooms[room]) rooms[room].delete(ws);
-      rooms[room].forEach(client => client.send(JSON.stringify({ type:'leave', peerId: ws.peerId })));
+    // quitter
+    if (data.type === "leave") {
+      const room = ws.room;
+      if (rooms[room]) {
+        rooms[room].forEach(client => {
+          if (client !== ws)
+            client.send(JSON.stringify({ type:"leave", peerId: ws.peerId }));
+        });
+        rooms[room].delete(ws);
+      }
     }
   });
 
-  ws.on('close', () => {
-    if (ws.room && rooms[ws.room]) {
-      rooms[ws.room].delete(ws);
-      rooms[ws.room].forEach(client => client.send(JSON.stringify({ type:'leave', peerId: ws.peerId })));
+  ws.on("close", () => {
+    const room = ws.room;
+    if (room && rooms[room]) {
+      rooms[room].forEach(client => {
+        if (client !== ws)
+          client.send(JSON.stringify({ type:"leave", peerId: ws.peerId }));
+      });
+      rooms[room].delete(ws);
     }
   });
 });
 
-console.log('WebSocket server running on ws://localhost:8080');
+console.log("WS server ready on port 10000");

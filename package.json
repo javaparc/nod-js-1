@@ -1,0 +1,12 @@
+{
+  "name": "screen-share-server",
+  "version": "1.0.0",
+  "description": "Serveur WebSocket pour le partage d'écran WebRTC",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "ws": "^8.13.0"
+  }
+}

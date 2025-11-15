@@ -1,69 +1,47 @@
-// server.js
-// Serveur WebSocket pour WebRTC – présentateur → spectateurs
-
 const WebSocket = require('ws');
-const PORT = process.env.PORT || 8080;
-const wss = new WebSocket.Server({ port: PORT });
+const wss = new WebSocket.Server({ port: 8080 });
 
-const rooms = new Map(); // roomName -> { clients: Set, lastOffer: {} }
+const rooms = {}; // roomName -> Set of ws clients
 
-wss.on('connection', (ws) => {
-
-  ws.on('message', (msg) => {
-    let data;
-    try { data = JSON.parse(msg); } catch(e) { return; }
-
-    const { type, room, payload } = data;
-    if (!room) return;
-
-    if (!rooms.has(room)) rooms.set(room, { clients: new Set(), lastOffer: null });
-    const roomData = rooms.get(room);
+wss.on('connection', ws => {
+  ws.on('message', msg => {
+    const data = JSON.parse(msg);
+    const { type, room, peerId, signal } = data;
 
     if (type === 'join') {
       ws.room = room;
-      roomData.clients.add(ws);
+      ws.peerId = peerId;
+      if (!rooms[room]) rooms[room] = new Set();
+      rooms[room].add(ws);
 
-      // si une offre existe déjà, l'envoyer au nouveau spectateur
-      if (roomData.lastOffer) {
-        ws.send(JSON.stringify({ type: 'offer', payload: roomData.lastOffer }));
-      }
-      return;
-    }
-
-    // gérer offre / answer / ice
-    if (type === 'offer') {
-      // stocke la dernière offre
-      roomData.lastOffer = payload;
-
-      // envoie à tous les spectateurs sauf l'envoyeur
-      roomData.clients.forEach(c => {
-        if (c !== ws && c.readyState === WebSocket.OPEN) {
-          c.send(JSON.stringify({ type: 'offer', payload }));
+      // prévenir les autres participants qu’un nouveau est là
+      rooms[room].forEach(client => {
+        if (client !== ws) {
+          client.send(JSON.stringify({ type: 'new-peer', peerId }));
+          // aussi informer le nouveau des pairs existants
+          ws.send(JSON.stringify({ type: 'new-peer', peerId: client.peerId }));
         }
       });
-      return;
     }
 
-    if (type === 'answer' || type === 'ice') {
-      roomData.clients.forEach(c => {
-        if (c !== ws && c.readyState === WebSocket.OPEN) {
-          c.send(JSON.stringify({ type, payload }));
-        }
-      });
-      return;
+    if (type === 'signal') {
+      // trouver le destinataire et lui envoyer le signal
+      const target = Array.from(rooms[room]).find(c => c.peerId === peerId);
+      if (target) target.send(JSON.stringify({ type:'signal', peerId: ws.peerId, signal }));
     }
 
+    if (type === 'leave') {
+      if (rooms[room]) rooms[room].delete(ws);
+      rooms[room].forEach(client => client.send(JSON.stringify({ type:'leave', peerId: ws.peerId })));
+    }
   });
 
   ws.on('close', () => {
-    const room = ws.room;
-    if (!room) return;
-    const roomData = rooms.get(room);
-    if (!roomData) return;
-    roomData.clients.delete(ws);
-    if (roomData.clients.size === 0) rooms.delete(room);
+    if (ws.room && rooms[ws.room]) {
+      rooms[ws.room].delete(ws);
+      rooms[ws.room].forEach(client => client.send(JSON.stringify({ type:'leave', peerId: ws.peerId })));
+    }
   });
-
 });
 
-console.log(`Serveur WebSocket lancé sur le port ${PORT}`);
+console.log('WebSocket server running on ws://localhost:8080');
